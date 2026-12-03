@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v2.3.2
+
+- 修复文转图片时笔记本主题的蓝色菱形遮住有序列表序号的问题。
+
 ## v2.3.1
 
 - 仓库迁移到 https://github.com/Zhalstar 账号下
