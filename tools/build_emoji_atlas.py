@@ -11,8 +11,9 @@ from fontTools.ttLib import TTFont
 from PIL import Image
 
 FONT_SHA256 = "15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44"
-CELL = 48
-COLUMNS = 64
+CELL = 36
+COLUMNS = 16
+PAGE_SIZE = COLUMNS * 16
 
 
 def build(font_path: Path, output_dir: Path) -> None:
@@ -20,6 +21,7 @@ def build(font_path: Path, output_dir: Path) -> None:
     if hashlib.sha256(data).hexdigest() != FONT_SHA256:
         raise ValueError("Use the Noto Color Emoji font identified in the asset README")
 
+    output_dir.mkdir(parents=True, exist_ok=True)
     with TTFont(io.BytesIO(data)) as font:
         cmap = font.getBestCmap()
         bitmaps = font["CBDT"].strikeData[0]
@@ -42,22 +44,26 @@ def build(font_path: Path, output_dir: Path) -> None:
                 mapping[key] = glyph
 
         glyphs = sorted(set(mapping.values()))
-        atlas = Image.new("RGBA", (COLUMNS * CELL, ((len(glyphs) + COLUMNS - 1) // COLUMNS) * CELL))
-        for index, glyph in enumerate(glyphs):
-            with Image.open(io.BytesIO(bitmaps[glyph].imageData)) as bitmap:
-                icon = bitmap.convert("RGBA")
-            icon = icon.crop(icon.getbbox(alpha_only=True))
-            icon.thumbnail((CELL - 2, CELL - 2), Image.Resampling.LANCZOS)
-            x = (index % COLUMNS) * CELL + (CELL - icon.width) // 2
-            y = (index // COLUMNS) * CELL + (CELL - icon.height) // 2
-            atlas.alpha_composite(icon, (x, y))
+        for start in range(0, len(glyphs), PAGE_SIZE):
+            page = glyphs[start : start + PAGE_SIZE]
+            rows = (len(page) + COLUMNS - 1) // COLUMNS
+            atlas = Image.new("RGBA", (COLUMNS * CELL, rows * CELL))
+            for index, glyph in enumerate(page):
+                with Image.open(io.BytesIO(bitmaps[glyph].imageData)) as bitmap:
+                    icon = bitmap.convert("RGBA")
+                icon = icon.crop(icon.getbbox(alpha_only=True))
+                icon.thumbnail((CELL - 2, CELL - 2), Image.Resampling.LANCZOS)
+                row, col = divmod(index, COLUMNS)
+                x = col * CELL + (CELL - icon.width) // 2
+                y = row * CELL + (CELL - icon.height) // 2
+                atlas.alpha_composite(icon, (x, y))
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    atlas.save(output_dir / "atlas.webp", quality=91, method=6, exact=True)
+            atlas.save(output_dir / f"atlas-{start // PAGE_SIZE:02}.webp", quality=84, method=6)
     indices = {glyph: index for index, glyph in enumerate(glyphs)}
     index = {
         "cell": CELL,
         "columns": COLUMNS,
+        "page_size": PAGE_SIZE,
         "glyphs": {sequence: indices[glyph] for sequence, glyph in mapping.items()},
     }
     (output_dir / "index.json").write_text(
