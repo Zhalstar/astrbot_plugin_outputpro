@@ -33,7 +33,8 @@ citeDistance: 28
 pageLineColor: [214, 202, 181]
 pageLineStyle: "full_line"
 unorderedListDotColor: [54, 83, 121]
-orderedListDotColor: [54, 83, 121]
+# Leave the ordered-list badge transparent so its blue numbers stay visible.
+orderedListDotColor: [0, 0, 0, 0]
 orderedListNumberColor: [54, 83, 121]
 
 citeUnderpainting: [255, 248, 223, 210]
