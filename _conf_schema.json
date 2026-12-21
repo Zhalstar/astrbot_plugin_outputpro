@@ -653,7 +653,7 @@
             },
             "pillowmd_style_dir": {
                 "description": "Pillowmd 样式目录",
-                "hint": "支持相对路径与绝对路径，请使用 / 作为路径分隔符",
+                "hint": "内置笔记本主题支持彩色 Emoji，自定义主题按其自身配置渲染。支持相对路径与绝对路径，请使用 / 作为路径分隔符",
                 "type": "string",
                 "default": "data/plugins/astrbot_plugin_outputpro/t2i_style"
             },
