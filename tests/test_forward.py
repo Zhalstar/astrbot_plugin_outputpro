@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from core.step.forward import AiocqhttpMessageEvent, AstrMessageEvent, ForwardStep, Plain
 
@@ -64,6 +64,46 @@ class ForwardStepTests(IsolatedAsyncioTestCase):
         self.assertEqual(await self.node_name("astrbot"), "甲")
         self.assertEqual(await self.node_name("astrbot"), "乙")
 
+    async def test_wakeup_reuses_only_the_current_single_connection(self):
+        self.bot._wsr_api_clients = {"101": object()}
+        self.login.side_effect = [
+            {"user_id": 101, "nickname": "甲"},
+            {"user_id": 102, "nickname": "乙"},
+        ]
+        self.assertEqual(await self.node_name(direct=True), "甲")
+        self.assertEqual(await self.node_name("AstrBot"), "甲")
+        self.bot._wsr_api_clients = {"102": object()}
+        self.assertEqual(await self.node_name("AstrBot"), "乙")
+        self.login.assert_awaited_with(self_id="102")
+        self.assertEqual(await self.node_name("102", direct=True), "乙")
+        self.assertEqual(self.login.await_count, 2)
+
+    async def test_wakeup_login_can_warm_a_real_accounts_cache(self):
+        self.login.return_value = {"user_id": 101, "nickname": "甲"}
+        self.assertEqual(await self.node_name("AstrBot"), "甲")
+        self.assertEqual(await self.node_name(direct=True), "甲")
+        self.login.assert_awaited_once()
+
+    async def test_wakeup_does_not_guess_between_connections(self):
+        self.bot._wsr_api_clients = {"101": object(), "102": object()}
+        self.assertEqual(await self.node_name(direct=True), "DemoBot")
+        self.assertEqual(await self.node_name("AstrBot"), "AstrBot")
+        self.login.assert_awaited_once_with(self_id="101")
+
+    async def test_wildcard_connection_requires_a_matching_login(self):
+        self.bot._wsr_api_clients = {"*": object()}
+        self.login.side_effect = [
+            {"user_id": 102, "nickname": "乙"},
+            {"nickname": "匿名"},
+            {"user_id": 101, "nickname": "甲"},
+        ]
+        self.assertEqual(await self.node_name(direct=True), "AstrBot")
+        self.login.assert_awaited_once_with()
+        self.assertEqual(await self.node_name(), "AstrBot")
+        self.assertEqual(await self.node_name(), "甲")
+        self.assertEqual(await self.node_name(direct=True), "甲")
+        self.assertEqual(self.login.await_count, 3)
+
     async def test_missing_adapter_does_not_poison_cache(self):
         self.context.get_platform_inst.return_value = None
         self.assertEqual(await self.node_name(), "AstrBot")
@@ -77,8 +117,27 @@ class ForwardStepTests(IsolatedAsyncioTestCase):
         self.context.get_platform_inst.assert_called_once_with("qq-b")
         self.login.assert_not_awaited()
 
-    async def test_failed_or_empty_lookup_is_retried(self):
-        failures = [RuntimeError(), None, {"nickname": " "}, {"nickname": ["甲"]}]
+    async def test_lookup_failure_cools_down_one_account_then_recovers(self):
+        self.login.side_effect = [
+            RuntimeError("private"), {"nickname": "乙"}, {"nickname": "甲"},
+        ]
+        with patch("core.step.forward.monotonic", return_value=100) as clock, patch(
+            "core.step.forward.logger.warning"
+        ) as warning:
+            self.assertEqual(await self.node_name(direct=True), "AstrBot")
+            clock.return_value = 101
+            self.assertEqual(await self.node_name(), "AstrBot")
+            self.login.assert_awaited_once()
+            warning.assert_called_once()
+            self.assertNotIn("private", str(warning.call_args))
+            self.assertEqual(await self.node_name("102", direct=True), "乙")
+            clock.return_value = 130
+            self.assertEqual(await self.node_name(), "甲")
+            self.assertEqual(await self.node_name(direct=True), "甲")
+            self.assertEqual(self.login.await_count, 3)
+
+    async def test_empty_lookup_is_retried(self):
+        failures = [None, {"nickname": " "}, {"nickname": ["甲"]}]
         self.login.side_effect = [*failures, {"nickname": "甲"}]
         for _ in failures:
             self.assertEqual(await self.node_name(direct=True), "AstrBot")
