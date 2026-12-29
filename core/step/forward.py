@@ -21,31 +21,44 @@ class ForwardStep(BaseStep):
         super().__init__(config)
         self.cfg = config.forward
         self._configured_node_name: str = str(self.cfg.node_name or "").strip()
-        self._bot_name_cache: dict[str, str] = {}
+        self._bot_name_cache: dict[tuple[str, str], str] = {}
         self._tg_single_message_limit = 3500
 
     async def _ensure_node_name(self, event: AstrMessageEvent) -> str:
         if self._configured_node_name:
             return self._configured_node_name
 
+        platform_id = event.get_platform_id()
         bot_id = str(event.get_self_id() or "").strip()
-        if bot_id and bot_id in self._bot_name_cache:
-            return self._bot_name_cache[bot_id]
+        # 无来源事件的 AgentWakeupEvent 使用共享占位符，不能作为账号缓存。
+        if bot_id.lower() == "astrbot":
+            bot_id = ""
+        cache_key = (platform_id, bot_id)
+        if cached := self._bot_name_cache.get(cache_key):
+            return cached
 
-        node_name = ""
-        if isinstance(event, AiocqhttpMessageEvent):
-            try:
-                info = await event.bot.get_login_info()
-                if nickname := info.get("nickname"):
-                    node_name = str(nickname).strip()
-            except Exception:
-                pass
+        try:
+            if isinstance(event, AiocqhttpMessageEvent):
+                bot = event.bot
+            else:
+                if not platform_id:
+                    return "AstrBot"
+                platform = self.plugin_config.context.get_platform_inst(platform_id)
+                if platform is None:
+                    return "AstrBot"
+                bot = platform.get_client()
+            info = await bot.get_login_info()
+            nickname = info.get("nickname")
+            login_id = str(info.get("user_id") or "").strip()
+        except Exception:
+            return "AstrBot"
 
-        if not node_name:
-            node_name = "AstrBot"
-
-        if bot_id:
-            self._bot_name_cache[bot_id] = node_name
+        if not isinstance(nickname, str) or not (node_name := nickname.strip()):
+            return "AstrBot"
+        if bot_id and login_id and bot_id != login_id:
+            return "AstrBot"
+        if platform_id and bot_id:
+            self._bot_name_cache[cache_key] = node_name
         return node_name
 
     def _tg_utf16_len(self, text: str) -> int:
