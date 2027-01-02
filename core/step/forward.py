@@ -1,3 +1,6 @@
+from time import monotonic
+
+from astrbot.api import logger
 from astrbot.core.message.components import (
     Node,
     Nodes,
@@ -21,31 +24,72 @@ class ForwardStep(BaseStep):
         super().__init__(config)
         self.cfg = config.forward
         self._configured_node_name: str = str(self.cfg.node_name or "").strip()
-        self._bot_name_cache: dict[str, str] = {}
+        self._bot_name_cache: dict[tuple[str, str], str] = {}
+        self._retry_after: dict[tuple[str, str], float] = {}
         self._tg_single_message_limit = 3500
 
     async def _ensure_node_name(self, event: AstrMessageEvent) -> str:
         if self._configured_node_name:
             return self._configured_node_name
 
+        platform_id = event.get_platform_id()
         bot_id = str(event.get_self_id() or "").strip()
-        if bot_id and bot_id in self._bot_name_cache:
-            return self._bot_name_cache[bot_id]
+        # 无来源事件的 AgentWakeupEvent 使用共享占位符，不能作为账号缓存。
+        if bot_id.lower() == "astrbot":
+            bot_id = ""
+        if cached := self._bot_name_cache.get((platform_id, bot_id)):
+            return cached
 
-        node_name = ""
-        if isinstance(event, AiocqhttpMessageEvent):
-            try:
-                info = await event.bot.get_login_info()
-                if nickname := info.get("nickname"):
-                    node_name = str(nickname).strip()
-            except Exception:
-                pass
+        try:
+            if isinstance(event, AiocqhttpMessageEvent):
+                bot = event.bot
+            else:
+                if not platform_id:
+                    return "AstrBot"
+                platform = self.plugin_config.context.get_platform_inst(platform_id)
+                if platform is None:
+                    return "AstrBot"
+                bot = platform.get_client()
+        except Exception:
+            return "AstrBot"
 
-        if not node_name:
-            node_name = "AstrBot"
+        # aiocqhttp 同一平台可以连接多个账号，只有唯一连接才能确定唤醒事件的账号。
+        clients = getattr(bot, "_wsr_api_clients", None)
+        wildcard = isinstance(clients, dict) and clients.keys() == {"*"}
+        if not bot_id and isinstance(clients, dict) and clients:
+            if len(clients) != 1:
+                return "AstrBot"
+            connected_id = str(next(iter(clients))).strip()
+            if connected_id.isdecimal():
+                bot_id = connected_id
+                if cached := self._bot_name_cache.get((platform_id, bot_id)):
+                    return cached
 
-        if bot_id:
-            self._bot_name_cache[bot_id] = node_name
+        cache_key = (platform_id, bot_id)
+        if monotonic() < self._retry_after.get(cache_key, 0):
+            return "AstrBot"
+        try:
+            # 通配连接无法用账号路由，改在响应中核对登录账号。
+            routing = {"self_id": bot_id} if bot_id and not wildcard else {}
+            info = await bot.get_login_info(**routing)
+        except Exception as exc:
+            self._retry_after[cache_key] = monotonic() + 30
+            logger.warning(f"转发昵称查询失败（{type(exc).__name__}），30 秒后重试")
+            return "AstrBot"
+        self._retry_after.pop(cache_key, None)
+        if not isinstance(info, dict):
+            return "AstrBot"
+        nickname = info.get("nickname")
+        login_id = str(info.get("user_id") or "").strip()
+        if wildcard and not login_id.isdecimal():
+            return "AstrBot"
+        if not isinstance(nickname, str) or not (node_name := nickname.strip()):
+            return "AstrBot"
+        if bot_id and login_id and bot_id != login_id:
+            return "AstrBot"
+        account = bot_id or login_id
+        if platform_id and account and account.lower() != "astrbot":
+            self._bot_name_cache[(platform_id, account)] = node_name
         return node_name
 
     def _tg_utf16_len(self, text: str) -> int:
