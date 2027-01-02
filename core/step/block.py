@@ -1,4 +1,5 @@
 import time
+from collections import OrderedDict, deque
 
 from ..config import PluginConfig
 from ..model import OutContext, StepName, StepResult
@@ -11,6 +12,24 @@ class BlockStep(BaseStep):
     def __init__(self, config: PluginConfig):
         super().__init__(config)
         self.cfg = config.block
+        self._private_histories: OrderedDict[tuple[str, str, str], deque[str]] = OrderedDict()
+
+    def _history(self, ctx: OutContext) -> deque[str] | None:
+        if not self.cfg.block_reread or not ctx.plain.strip():
+            return None
+        if ctx.gid:
+            return ctx.group.bot_msgs
+        if not ctx.uid:
+            return None
+
+        # 私聊按平台实例、机器人和用户隔离，限制长期运行时的缓存占用。
+        key = (ctx.event.get_platform_id(), ctx.bid, ctx.uid)
+        if key not in self._private_histories:
+            if len(self._private_histories) >= 1024:
+                self._private_histories.popitem(last=False)
+            self._private_histories[key] = deque(maxlen=ctx.group.bot_msgs.maxlen)
+        self._private_histories.move_to_end(key)
+        return self._private_histories[key]
 
     # ================== 各类拦截 ==================
 
@@ -20,9 +39,8 @@ class BlockStep(BaseStep):
             return StepResult(abort=True, msg=f"已拦截超时消息: {ctx.plain}")
 
     async def _block_reread(self, ctx: OutContext) -> StepResult | None:
-        if not self.cfg.block_reread:
-            return None
-        if ctx.plain in ctx.group.bot_msgs:
+        history = self._history(ctx)
+        if history is not None and ctx.plain in history:
             ctx.event.set_result(ctx.event.plain_result(""))
             return StepResult(abort=True, msg=f"已拦截流口水消息: {ctx.plain}")
 
@@ -47,7 +65,7 @@ class BlockStep(BaseStep):
             if result is not None:
                 return result
 
-        if ctx.is_llm:
-            ctx.group.bot_msgs.append(ctx.plain)
+        if ctx.is_llm and (history := self._history(ctx)) is not None:
+            history.append(ctx.plain)
 
         return StepResult()
