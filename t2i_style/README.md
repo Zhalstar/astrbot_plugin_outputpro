@@ -10,22 +10,18 @@
 - 代码块使用深色底，和正文纸张形成明显层级。
 - 横线和装订孔只作为轻装饰，目标是像真实课堂/会议笔记而不是花哨主题。
 
-## 字体
+## 字体和 Emoji
 
-字体优先使用 `fonts/MapleMono-NF-CN-Regular.ttf` 和 `fonts/MapleMono-NF-CN-SemiBold.ttf`，中文、英文、数字和代码都走同一套清晰字体。
-
-备用字体包括 `Symbola_hint.ttf`、`DroidSansFallbackFull.ttf`、`DejaVuSansMono.ttf`。其中 `Symbola_hint.ttf` 用来覆盖常见 emoji，避免显示成方框。不要改成 `.ttc` 字体集合，当前 pillowmd/fontTools 加载 `.ttc` 时可能需要字体编号，容易失败。
+正文、标题和代码使用 OPPOSans，备用字体为 DejaVu Sans Mono。内置主题通过 `setting.yml` 中的 `emojiAtlas: emoji` 启用 [Noto Color Emoji 离线图集](emoji/README.md)。Pillowmd 按需读取图集；缺少资源或未收录对应序列时，仍用原字体绘制。
 
 ## 使用方式
 
-在 AstrBot WebUI 的本插件配置里，把 `style_path` 填成：
+在 AstrBot 的「文转图片」中，将「Pillowmd 样式目录」设为默认值 `data/plugins/astrbot_plugin_outputpro/t2i_style`。请填写目录，而不是 `setting.yml` 文件路径。
 
-```text
-/AstrBot/data/plugins/astrbot_plugin_nobrowser_markdown_to_pic/styles/modern-clear
+若想在自定义主题中启用彩色 Emoji，请将本主题的整个 `emoji/` 目录（含授权文件）复制到自定义主题目录，并在该主题的 `setting.yml` 中加入：
+
+```yaml
+emojiAtlas: emoji
 ```
 
-注意填目录，不要填 `setting.yml` 文件本身。
-
-## 预览
-
-预览图会生成在本目录的 `preview-notebook.png`，emoji 测试图会生成在 `preview-emoji.png`。
+使用插件依赖中指定的 `pillowmd[color-emoji]` 版本。未配置 `emojiAtlas` 的主题继续使用原有字体。

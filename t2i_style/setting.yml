@@ -23,6 +23,7 @@ titleFont: "OPPOSans-Regular.ttf"
 expressionFont: "OPPOSans-Regular.ttf"
 codeFont: "OPPOSans-Regular.ttf"
 secondFonts: ["DejaVuSansMono.ttf"]
+emojiAtlas: emoji
 
 codeBlockLRDistance: 28
 codeBlockUDDistance: 24
